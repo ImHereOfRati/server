@@ -29,6 +29,7 @@ class NotificationPersistenceAdapter(
             id,
             NotificationStatus.PROCESSING,
             listOf(NotificationStatus.PENDING, NotificationStatus.FAILED),
+            LocalDateTime.now(),
         )
         return if (claimed == 1) findById(id) else null
     }

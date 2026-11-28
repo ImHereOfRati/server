@@ -20,11 +20,15 @@ interface SpringDataNotificationRepository : JpaRepository<NotificationJpaEntity
     ): Int
 
     @Modifying
-    @Query("update NotificationJpaEntity n set n.status = :processing where n.id = :id and n.status in :sendable")
+    @Query(
+        "update NotificationJpaEntity n set n.status = :processing, n.updatedAt = :claimedAt " +
+            "where n.id = :id and n.status in :sendable"
+    )
     fun claimForDelivery(
         @Param("id") id: Long,
         @Param("processing") processing: NotificationStatus,
         @Param("sendable") sendable: Collection<NotificationStatus>,
+        @Param("claimedAt") claimedAt: LocalDateTime,
     ): Int
 
     fun findByDedupeKey(dedupeKey: String): NotificationJpaEntity?

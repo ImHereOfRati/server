@@ -9,27 +9,31 @@ import com.kdongsu5509.notifications.domain.Notification
 import com.kdongsu5509.notifications.domain.NotificationMethod
 import com.kdongsu5509.notifications.domain.SMS
 import com.kdongsu5509.notifications.exception.NotificationException
+import com.kdongsu5509.notifications.exception.ProviderCallTimeoutException
 import com.kdongsu5509.notifications.exception.UnregisteredTokenException
 import com.kdongsu5509.support.exception.throwIt
 import com.kdongsu5509.support.exception.type.InvalidInputException
+import com.kdongsu5509.support.logger.logger
 import org.springframework.stereotype.Component
 import java.util.*
 
-/**
- * 알림을 실제 외부 채널로 내보낸다. 트랜잭션을 열지 않는다.
- *
- * 발송 과정에서 쓸모없다고 판명된 FCM 토큰을 정리하는 것도 이 클래스의 책임이다.
- * 그대로 두면 같은 토큰으로 계속 실패하며 재시도만 태우게 된다.
- */
 @Component
 class NotificationChannelSender(
     private val firebasePort: FirebasePort,
     private val fcmTokenPersistencePort: FcmTokenPersistencePort,
     private val externalMessagePort: ExternalMessagePort,
+    private val providerCallDeadline: ProviderCallDeadline,
 ) {
-    fun sendViaExternalMethod(notification: Notification): MessageSendResult? = when (notification.method) {
-        NotificationMethod.FCM -> sendFcm(notification)
-        NotificationMethod.SMS -> sendSms(notification)
+    private val log = logger()
+
+    fun sendViaExternalMethod(notification: Notification): MessageSendResult? = try {
+        when (notification.method) {
+            NotificationMethod.FCM -> sendFcm(notification)
+            NotificationMethod.SMS -> sendSms(notification)
+        }
+    } catch (exception: ProviderCallTimeoutException) {
+        log.error("외부 발송 시간 초과. 재발송하지 않는다 - notificationId={}", notification.id, exception)
+        MessageSendResult.unknown(requireNotNull(exception.message))
     }
 
     private fun sendFcm(notification: Notification): MessageSendResult? {
@@ -45,11 +49,8 @@ class NotificationChannelSender(
             )
 
         try {
-            firebasePort.send(
-                token.fcmToken,
-                token.deviceType,
-                notification.toRendered()
-            )
+            val rendered = notification.toRendered()
+            providerCallDeadline.call { firebasePort.send(token.fcmToken, token.deviceType, rendered) }
         } catch (exception: UnregisteredTokenException) {
             deleteTokenAndRethrowException(token, exception)
         }
@@ -62,9 +63,7 @@ class NotificationChannelSender(
             receiverNumber = notification.targetIdentifier,
             body = notification.body,
         )
-        val result = externalMessagePort.send(newSms)
-
-        return result
+        return providerCallDeadline.call { externalMessagePort.send(newSms) }
     }
 
     private fun deleteTokenAndRethrowException(
